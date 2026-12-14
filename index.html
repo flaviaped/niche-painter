@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Niche Painter</title>
+<meta name="claude:search" content="Niche Painter, an interactive tumor microenvironment painter: paint tumor cells, fibroblast walls, T cells, B cells and blood vessels on a dark microscope slide made of hexagonal cells. Tap a cell to see its neighborhood, watch niches such as a walled-off fortress or an immune training camp get labeled live, and ask a toy model whose neighborhoods each cast a red or blue vote that adds up to a score. Includes swap-only challenges. Looks like a pixel-art editor crossed with a fluorescence microscopy image.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Sora:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b0d12;--panel:#141922;--line:#283041;--ink:#eef1f7;--mute:#9ba5b8;--hi:#202838;--slide:#06070a;--risk:#ff5a5a;--safe:#4d8dff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2{font-family:Sora,Inter,system-ui,sans-serif;line-height:1.05;margin:0}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block;flex:none}
+.fine{color:var(--mute);font-size:13px;margin:0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{padding:18px max(16px,3vw) 6px;display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;max-width:1500px;margin:0 auto}
+header h1{font-size:clamp(30px,4vw,42px)}
+header p{margin:0;color:var(--mute);max-width:62ch}
+</style>
+<header>
+<h1>Niche Painter</h1>
+<p>Paint a piece of tumor cell by cell, then look at it the way a computer does: one neighborhood at a time.</p>
+</header>
+
+<style>
+.app{display:grid;gap:16px;padding:10px max(16px,3vw) 20px;grid-template-columns:minmax(0,1fr);max-width:1500px;margin:0 auto}
+@media(min-width:900px){.app{grid-template-columns:minmax(0,1fr) 350px;align-items:start}.stage{position:sticky;top:12px}}
+.stage{background:var(--slide);border:1px solid var(--line);border-radius:14px;padding:10px}
+canvas{display:block;width:100%;touch-action:none;cursor:crosshair;border-radius:8px}
+.mbar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:12px 4px 2px}
+.ask{background:#fff;color:#0b0d12;border:0;border-radius:999px;padding:0 22px;min-height:46px;font-weight:600;cursor:pointer;flex:none}
+.ask[aria-pressed=true]{background:var(--hi);color:#fff;box-shadow:inset 0 0 0 1px #fff}
+.gauge{flex:1 1 260px;display:grid;gap:5px}
+.gauge[hidden]{display:none}
+.gtrack{position:relative;height:14px;border-radius:7px;background:linear-gradient(90deg,var(--safe) 0%,#243458 38%,#2a2f3b 38%,#2a2f3b 62%,#5a2730 62%,var(--risk) 100%)}
+.gtrack i{position:absolute;top:-5px;width:5px;height:24px;margin-left:-2.5px;background:#fff;border-radius:3px;left:50%;transition:left .35s;box-shadow:0 0 0 2px #06070a}
+.glab{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
+#vtext{font-family:Sora,Inter,sans-serif;font-size:19px}
+.vleg{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.vleg[hidden]{display:none}
+.vleg i{width:14px;height:14px;border-radius:3px;display:inline-block;margin-left:4px}
+.cap{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--mute);padding:10px 4px 2px}
+.cap span{display:inline-flex;gap:7px;align-items:center}
+.cap small{font-size:13px;margin-left:auto;opacity:.85}
+.votes .cap span{display:none}
+</style>
+<main class="app">
+<section class="stage" aria-label="Tumor slide">
+<canvas id="slide" aria-label="Hexagonal grid of cells you can paint"></canvas>
+<div class="mbar">
+<button class="ask" id="ask" aria-pressed="false">Ask the model</button>
+<div class="gauge" id="gauge" hidden>
+<div class="gtrack"><i id="needle"></i></div>
+<div class="glab"><span>Under control</span><b id="vtext">Hard to tell</b><span>Risky</span></div>
+</div>
+<p class="fine" id="askhint">Every neighborhood casts a vote. Press to see them.</p>
+<p class="fine vleg" id="vleg" hidden><i style="background:var(--risk)"></i>votes risky <i style="background:var(--safe)"></i>votes under control. Brighter means louder. Cells turn gray while votes show.</p>
+</div>
+<div class="cap">
+<span><i class="dot" style="background:#a066f2"></i>Oxygen-starved tumor: more than 5 steps from oxygen</span>
+<span><i class="dot" style="background:#4a4150;border:1px solid #786a7e"></i>Dead core: more than 8 steps</span>
+<small id="note">Example slide made up for this demo</small>
+</div>
+</section>
+
+<style>
+.panel{display:grid;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{font-size:19px;margin-bottom:10px}
+.brushes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tool{display:flex;gap:10px;align-items:center;text-align:left;background:#0e1219;border:1px solid var(--line);border-radius:10px;padding:7px 10px;min-height:56px;cursor:pointer;width:100%}
+.tool svg{flex:none}
+.tool b{display:block;font-weight:600;font-size:15px;line-height:1.2}
+.tool em{display:block;font-style:normal;font-size:13px;color:var(--mute);line-height:1.25}
+.tool[aria-pressed=true]{background:var(--hi);border-color:#fff;box-shadow:0 0 0 1px #fff}
+.tool:disabled{opacity:.35;cursor:not-allowed}
+.tool.wide{grid-column:1/-1}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{background:#0e1219;border:0;padding:0 12px;min-height:44px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--hi);box-shadow:inset 0 -3px #fff}
+.btn{background:#0e1219;border:1px solid var(--line);border-radius:10px;padding:0 14px;min-height:44px;cursor:pointer}
+.btn:disabled{opacity:.45;cursor:default}
+select{background:#0e1219;border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 10px;font-size:16px;flex:1 1 160px}
+.lab{display:block;margin:14px 0 4px;font-size:15px}
+.lab small{color:var(--mute);font-size:13px}
+input[type=range]{width:100%;accent-color:#fff;min-height:36px}
+.nhead{margin:8px 0 10px;font-size:15px;color:var(--mute)}
+.nhead b{color:var(--ink);font-weight:600}
+.bar{display:grid;grid-template-columns:12px minmax(0,8.5em) minmax(0,1fr) 2.2em;gap:8px;align-items:center;font-size:14px;margin:5px 0}
+.track{height:10px;background:#0b0e14;border-radius:5px;overflow:hidden}
+.track div{height:100%;border-radius:5px}
+.bar b{text-align:right;font-weight:600}
+.counts{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;background:#0e1219;border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:14px}
+.chk{display:flex;gap:10px;align-items:center;margin-top:10px;min-height:44px;cursor:pointer}
+.chk input{width:22px;height:22px;accent-color:#5abeff}
+.niche{display:grid;grid-template-columns:16px minmax(0,1fr);gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.niche:first-child{border-top:0}
+.niche i{width:16px;height:16px;border:2.5px dashed;border-radius:4px;margin-top:3px}
+.niche b{font-weight:600}
+.niche span{font-size:12px;background:#fff;color:#0b0d12;border-radius:999px;padding:1px 8px;margin-left:6px;font-weight:600;white-space:nowrap}
+.niche em{display:block;font-style:normal;font-size:13px;color:var(--mute);line-height:1.3}
+.niche.off{opacity:.45}
+.rline{display:grid;grid-template-columns:12px minmax(0,9.5em) minmax(0,1fr) 2.6em;gap:8px;align-items:center;font-size:14px;padding:6px;border-radius:8px;cursor:pointer;background:none;border:0;width:100%;text-align:left;min-height:40px}
+.rline[aria-pressed=true]{background:var(--hi);box-shadow:inset 0 0 0 1px #fff}
+.rbar{position:relative;height:10px;background:#0b0e14;border-radius:5px}
+.rbar::after{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;width:1px;background:#5a6275}
+.rbar div{position:absolute;top:0;bottom:0;border-radius:5px}
+.rline b{text-align:right;font-weight:600}
+.rtotal{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);margin-top:6px;padding:10px 6px 0;font-weight:600}
+.why{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.why h3{font:600 15px Inter,system-ui,sans-serif;margin:0 0 4px}
+.wr{display:grid;grid-template-columns:minmax(0,1fr) 72px 2.6em;gap:8px;align-items:center;font-size:14px;margin:7px 0}
+.wr small{display:block;color:var(--mute);font-size:13px;line-height:1.25}
+.wr b{text-align:right;font-weight:600}
+.wsum{display:flex;justify-content:space-between;gap:10px;font-weight:600;border-top:1px solid var(--line);padding-top:8px;margin-top:6px}
+.ch{border-top:1px solid var(--line);padding:10px 0}
+.ch:first-child{border-top:0;padding-top:0}
+.ch>b{display:block;font-weight:600}
+.ch p{margin:2px 0 8px;font-size:14px;color:var(--mute)}
+.ch.on{background:var(--hi);margin:0 -14px;padding:10px 14px;border-radius:0}
+.ch .ok{color:#7be38f;font-weight:600;font-size:15px}
+</style>
+<aside class="panel">
+<section class="card" aria-labelledby="h-paint">
+<h2 id="h-paint">Paint</h2>
+<div class="brushes" id="brushes"></div>
+<div class="row">
+<span class="fine">Brush</span>
+<div class="seg" id="size" role="group" aria-label="Brush size">
+<button data-s="0" aria-pressed="false">Small</button>
+<button data-s="1" aria-pressed="true">Medium</button>
+<button data-s="2" aria-pressed="false">Large</button>
+</div>
+</div>
+<div class="row">
+<select id="sample" aria-label="Choose a slide"></select>
+<button class="btn" id="reset">Reload</button>
+<button class="btn" id="undo" disabled>Undo</button>
+</div>
+</section>
+
+<section class="card" aria-labelledby="h-chal">
+<h2 id="h-chal">Challenges</h2>
+<div id="chals"></div>
+</section>
+
+<section class="card" aria-labelledby="h-rec">
+<h2 id="h-rec">The model's receipt</h2>
+<p class="fine" id="rhint">Each neighborhood votes red (risky) or blue (under control). Neighborhoods with more cells in them vote louder. The score is all the votes added up, so you can see exactly where it came from. Tap a line to find it on the slide.</p>
+<div id="receipt"></div>
+</section>
+
+<section class="card" aria-labelledby="h-look">
+<h2 id="h-look">One neighborhood, up close</h2>
+<div id="inspectSlot"></div>
+<label class="lab" for="steps">Neighborhood size: <b id="kval">3</b> steps <small>(how far each vote looks; the real model uses 4)</small></label>
+<input type="range" id="steps" min="1" max="4" value="3">
+<p class="nhead" id="nhead"></p>
+<div id="bars"></div>
+<div id="why"></div>
+</section>
+
+<section class="card" aria-labelledby="h-niche">
+<h2 id="h-niche">Niches</h2>
+<p class="fine">Neighborhoods that look alike form a niche, like the different districts of a city. The labels use fixed rules, so the neighborhood size slider doesn't change them.</p>
+<label class="chk"><input type="checkbox" id="shown" checked> Show niche labels on the slide</label>
+<div id="nlist"></div>
+</section>
+
+<section class="card" aria-labelledby="h-count">
+<h2 id="h-count">On this slide</h2>
+<div class="counts" id="counts"></div>
+<label class="chk"><input type="checkbox" id="oxy"> Show oxygen (blue glow)</label>
+<p class="fine">Oxygen only comes from supply roads. Erase every road and the whole tumor starves.</p>
+</section>
+<p class="fine">A teaching toy inspired by the GRASS-MIL model. The votes come from simple hand-written rules, not from a trained model, and real tumors have many more cell types.</p>
+</aside>
+</main>
+
+<script>
+{
+const COLS=36,ROWS=26,N=COLS*ROWS,STARVE=5,DEAD=8,R3=Math.sqrt(3);
+const HL=0,TU=1,BU=2,DF=3,OG=4,VS=5;
+const KIND={
+  healthy:{label:'Healthy tissue',one:'healthy tissue',c:'#2b3242'},
+  tumor:{label:'Tumor cells',one:'a tumor cell',c:'#ff5c9a',n:'#a8285f'},
+  starved:{label:'Oxygen-starved',one:'an oxygen-starved tumor cell',c:'#a066f2',n:'#5b2fa6'},
+  dead:{label:'Dead core',one:'a dead cell',c:'#4a4150',n:'#786a7e'},
+  builder:{label:'Wall builders',one:'a wall builder',c:'#f0b03c',n:'#8a5a12'},
+  defender:{label:'Defenders',one:'a defender',c:'#3fd6e6',n:'#0e7584'},
+  organizer:{label:'Organizers',one:'an organizer',c:'#6f8bff',n:'#3043b5'},
+  vessel:{label:'Supply roads',one:'a supply road',c:'#ff4136',n:'#3b0b0e'}
+};
+const ORDER=['tumor','starved','dead','builder','defender','organizer','vessel','healthy'];
+const KCODE={healthy:0,tumor:1,starved:2,dead:3,builder:4,defender:5,organizer:6,vessel:7};
+const CODEKIND=['healthy','tumor','builder','defender','organizer','vessel'];
+const TOOLS=[
+  {id:'tumor',code:TU,b:'Tumor cells',e:'Grow out of control'},
+  {id:'builder',code:BU,b:'Wall builders',e:'Fibroblasts and their fibers'},
+  {id:'defender',code:DF,b:'Defenders',e:'T cells: attack tumor cells they touch'},
+  {id:'organizer',code:OG,b:'Organizers',e:'B cells: gather defenders into camps'},
+  {id:'vessel',code:VS,b:'Supply roads',e:'Blood vessels: bring oxygen'},
+  {id:'erase',code:HL,b:'Eraser',e:'Back to healthy tissue'}
+];
+
+const sw=id=>{
+  const k=KIND[id==='erase'?'healthy':id]||{};let g;
+  if(id==='tumor')g=`<circle cx="15" cy="15" r="11" fill="${k.c}"/><circle cx="17" cy="13" r="4" fill="${k.n}"/>`;
+  else if(id==='builder')g=`<path d="M3 22 L27 9 M4 14 L26 4 M6 28 L27 17" stroke="${k.c}" stroke-width="3" stroke-linecap="round"/>`;
+  else if(id==='defender'||id==='organizer')g=`<circle cx="15" cy="15" r="9.5" fill="${k.c}"/><circle cx="15" cy="15" r="6" fill="${k.n}"/>`;
+  else if(id==='vessel')g=`<path d="M3 21 Q15 5 27 13" stroke="#c42a2f" stroke-width="10" fill="none" stroke-linecap="round"/><circle cx="15" cy="12" r="4" fill="${k.n}"/>`;
+  else if(id==='erase')g=`<circle cx="15" cy="15" r="4.5" fill="#3a4252"/><path d="M7 7 L23 23" stroke="#9ba5b8" stroke-width="2.5" stroke-linecap="round"/>`;
+  else if(id==='swap')g=`<path d="M5 10 H24 M19 5 L24 10 L19 15 M25 20 H6 M11 15 L6 20 L11 25" stroke="#ffe066" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+  else g=`<circle cx="13" cy="13" r="8" fill="none" stroke="#fff" stroke-width="3"/><path d="M19 19 L27 27" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>`;
+  return `<svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">${g}</svg>`;
+};
+
+// hex grid (pointy-top, odd rows shifted right)
+const DEV=[[1,0],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1]],DODD=[[1,0],[1,1],[0,1],[-1,0],[0,-1],[1,-1]];
+const NB=new Int32Array(N*6).fill(-1);
+for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){const D=r&1?DODD:DEV;for(let d=0;d<6;d++){const nc=c+D[d][0],nr=r+D[d][1];if(nc>=0&&nc<COLS&&nr>=0&&nr<ROWS)NB[(r*COLS+c)*6+d]=nr*COLS+nc}}
+const at=(c,r)=>r*COLS+c;
+const ax=i=>{const c=i%COLS,r=(i/COLS)|0;return [c-(r-(r&1))/2,r]};
+const fromAx=(q,r)=>{if(r<0||r>=ROWS)return -1;const c=q+(r-(r&1))/2;return c<0||c>=COLS?-1:r*COLS+c};
+const hdist=(a,b)=>{const [q1,r1]=ax(a),[q2,r2]=ax(b),dq=q1-q2,dr=r1-r2;return (Math.abs(dq)+Math.abs(dr)+Math.abs(dq+dr))/2};
+const roundAx=(q,r)=>{const s=-q-r;let rq=Math.round(q),rr=Math.round(r);const rs=Math.round(s),dq=Math.abs(rq-q),dr=Math.abs(rr-r),ds=Math.abs(rs-s);if(dq>dr&&dq>ds)rq=-rr-rs;else if(dr>ds)rr=-rq-rs;return fromAx(rq,rr)};
+const line=(a,b)=>{const [q1,r1]=ax(a),[q2,r2]=ax(b),n=hdist(a,b),out=[];for(let t=0;t<=n;t++){const f=n?t/n:0;const j=roundAx(q1+(q2-q1)*f+1e-6,r1+(r2-r1)*f+1e-6);if(j>=0)out.push(j)}return out};
+const ball=(i,k)=>{const list=[i],mask=new Uint8Array(N);mask[i]=1;let fr=[i];for(let s=0;s<k;s++){const nx=[];for(const a of fr)for(let d=0;d<6;d++){const b=NB[a*6+d];if(b>=0&&!mask[b]){mask[b]=1;nx.push(b);list.push(b)}}fr=nx}return {list,mask}};
+// every cell's neighborhood for sizes 1 to 4, worked out once
+const NBK=[null];for(let s=1;s<=4;s++){const A=[];for(let i=0;i<N;i++)A.push(Int32Array.from(ball(i,s).list));NBK.push(A)}
+// connected groups of cells; reach 2 lets a group jump over one cell (a vessel or defender inside a tumor)
+function comps(pred,reach){
+  const seen=new Uint8Array(N),out=[];
+  for(let i=0;i<N;i++){
+    if(seen[i]||!pred(i))continue;seen[i]=1;const L=[i];
+    for(let h=0;h<L.length;h++){const a=L[h];
+      if(reach===2){for(const b of NBK[2][a])if(!seen[b]&&pred(b)){seen[b]=1;L.push(b)}}
+      else for(let d=0;d<6;d++){const b=NB[a*6+d];if(b>=0&&!seen[b]&&pred(b)){seen[b]=1;L.push(b)}}
+    }
+    out.push(L);
+  }
+  return out;
+}
+// layers of cells 1, 2, 3... steps away from a group
+function rings(cells,steps){const m=new Uint8Array(N);for(const c of cells)m[c]=1;let fr=cells;const layers=[];for(let s=0;s<steps;s++){const nx=[];for(const a of fr)for(let d=0;d<6;d++){const b=NB[a*6+d];if(b>=0&&!m[b]){m[b]=1;nx.push(b)}}layers.push(nx);fr=nx}return layers}
+
+// state
+let grid=new Uint8Array(N),tool='inspect',brush=1,k=3,sel=-1,nb=null,cur='sample',showOxy=false,showNiches=true,modelOn=false;
+let swapSel=-1,downCell=-1,hiGroup=-1,chal=null,chalDone=false,swaps=0,doneSwaps=0;
+const oxy=new Int16Array(N),KC=new Uint8Array(N),TT=new Uint8Array(N); // TT: builder or defender touching a tumor cell
+const undo=[];
+
+function computeOxy(){
+  oxy.fill(999);const B=[];const push=(d,i)=>{(B[d]||(B[d]=[])).push(i)};
+  for(let i=0;i<N;i++)if(grid[i]===VS){oxy[i]=0;push(0,i)}  // oxygen comes only from supply roads
+  for(let d=0;d<B.length;d++){const L=B[d];if(!L)continue;for(const a of L){if(oxy[a]!==d)continue;for(let e=0;e<6;e++){const b=NB[a*6+e];if(b>=0&&oxy[b]>d+1){oxy[b]=d+1;push(d+1,b)}}}}
+  for(let i=0;i<N;i++){
+    KC[i]=KCODE[kind(i)];TT[i]=0;
+    if(grid[i]===DF||grid[i]===BU)for(let d=0;d<6;d++){const j=NB[i*6+d];if(j>=0&&grid[j]===TU){TT[i]=1;break}}
+  }
+}
+const kind=i=>{const g=grid[i];if(g===TU)return oxy[i]>DEAD?'dead':oxy[i]>STARVE?'starved':'tumor';return CODEKIND[g]};
+
+// niches: simple, readable rules on top of the painted cells
+const NICHES=[
+  {name:'Fortress',c:'#f0b03c',d:'Tumor walled in by builders. Defenders are stuck outside.'},
+  {name:'Battlefront',c:'#3fd6e6',d:'Defenders have made it in among the tumor cells.'},
+  {name:'Desert',c:'#dcc8a0',d:'A tumor with no defenders anywhere near.'},
+  {name:'Oxygen-starved core',c:'#b98cff',d:'Too far from any road: cells starve, then die.'},
+  {name:'Training camp',c:'#8aa2ff',d:'Organizers gather defenders and train them.'},
+  {name:'Supply line',c:'#ff6a5f',d:'A road bringing oxygen and new immune cells.'}
+];
+let found=[];const nicheAt=new Int8Array(N).fill(-1);
+function computeNiches(){
+  found=[];nicheAt.fill(-1);
+  const add=(n,cells,pos,anchor=-1)=>{for(const i of cells)nicheAt[i]=n;found.push({n,cells,pos,anchor})};
+  const count=(L,code)=>{let s=0;for(const i of L)if(grid[i]===code)s++;return s};
+  for(const T of comps(i=>grid[i]===TU,2)){
+    if(T.length<6)continue;
+    const [P1,P2,P3]=rings(T,3);
+    const touch=count(P1,DF),near=touch+count(P2,DF)+count(P3,DF),wall=count(P1,BU)/Math.max(1,P1.length);
+    const n=touch>=Math.max(3,Math.round(.06*T.length))?1:wall>=.45?0:near<=1?2:-1;
+    if(n>=0)add(n,T.concat(P1),'top');
+  }
+  const td=new Int16Array(N).fill(999);let fr=[];for(let i=0;i<N;i++)if(grid[i]===TU){td[i]=0;fr.push(i)}
+  for(let s=1;fr.length;s++){const nx=[];for(const a of fr)for(let d=0;d<6;d++){const b=NB[a*6+d];if(b>=0&&td[b]>s){td[b]=s;nx.push(b)}}fr=nx}
+  for(const V of comps(i=>grid[i]===VS,1)){
+    if(V.length<4)continue;
+    const [P1]=rings(V,1);if(P1.filter(i=>grid[i]===TU).length/Math.max(1,P1.length)>=.5)continue;
+    let best=V[V.length>>1];for(const i of V)if(td[i]>td[best])best=i;
+    add(5,V,'mid',best);
+  }
+  for(const O of comps(i=>grid[i]===OG,2)){
+    if(O.length<4)continue;
+    const [P1,P2]=rings(O,2);if(count(P1,DF)+count(P2,DF)<3)continue;
+    add(4,O.concat(P1),'top');
+  }
+  for(const C of comps(i=>grid[i]===TU&&oxy[i]>STARVE,1))if(C.length>=8)add(3,C,'mid');
+}
+
+// the toy model: every neighborhood casts a vote from -1 (under control) to +1 (risky)
+// and a loudness; the score is the loud-weighted sum of all votes
+const vote=new Float32Array(N),loud=new Float32Array(N),contrib=new Float32Array(N),recG=new Int8Array(N);
+let score=0,groups=[];
+const OTHER=6,GNAME=[...NICHES.map(n=>n.name),'Everything else'],GCOL=[...NICHES.map(n=>n.c),'#9ba5b8'];
+const RULES=['Starving or dead tumor cells','Builders walling in tumor cells','Tumor with no defender in sight','Defenders touching tumor cells','Training camp: organizers with defenders','Supply road away from tumor'];
+function voteParts(i){
+  const h=NBK[k][i],c=new Int32Array(8);let bt=0,dt=0;
+  for(const j of h){c[KC[j]]++;if(TT[j]){if(grid[j]===BU)bt++;else dt++}}
+  const n=h.length,tum=(c[1]+c[2]+c[3])/n,hyp=(c[2]+c[3])/n,def=c[5]/n,org=c[6]/n,ves=c[7]/n;
+  return {n,c,bt,dt,parts:[
+    0.6*hyp,                     // starving or dead tumor cells: risky
+    2*bt/n,                      // builders walling tumor cells in: risky
+    c[5]===0?0.3*tum:0,          // tumor with no defender in sight: risky
+    -4*dt/n,                     // defenders touching tumor cells: under control
+    -4*Math.min(org,def),        // organizers with defenders (training camp): strongly under control
+    tum<.3?-0.3*ves:0            // roads away from tumor: a little under control
+  ]};
+}
+function computeVotes(){
+  let A=0;
+  for(let i=0;i<N;i++){
+    const p=voteParts(i),r=p.parts.reduce((a,b)=>a+b,0);
+    vote[i]=Math.max(-1,Math.min(1,r));loud[i]=.1+(1-p.c[0]/p.n);A+=loud[i];
+  }
+  // on the receipt, a neighborhood centered just outside a niche counts toward the niche it mostly sees
+  const L=NBK[k],g=new Float64Array(7),seen=new Int32Array(6);
+  for(let i=0;i<N;i++){
+    contrib[i]=loud[i]*vote[i]/A;let n=nicheAt[i];
+    if(n<0){seen.fill(0);for(const j of L[i])if(nicheAt[j]>=0)seen[nicheAt[j]]++;let m=0;for(let q=0;q<6;q++)if(seen[q]>m){m=seen[q];n=q}}
+    recG[i]=n>=0?n:OTHER;g[recG[i]]+=contrib[i];
+  }
+  groups=[...g].map((v,i)=>({i,p:Math.round(200*v)}));
+  score=groups.reduce((a,b)=>a+b.p,0);
+}
+const verdict=s=>s>=10?'Looks risky':s<=-10?'Looks under control':'Hard to tell';
+
+// slides
+const rng=s=>()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const disk=(c,r,a,b)=>{const o=at(c,r),out=[];for(let i=0;i<N;i++){const d=hdist(o,i);if(d>=a&&d<=b)out.push(i)}return out};
+const put=(L,code,p,R)=>{for(const i of L)if(!R||R()<p)grid[i]=code};
+const road=(pts,code)=>{for(let j=0;j<pts.length-1;j++)for(const i of line(at(...pts[j]),at(...pts[j+1])))grid[i]=code};
+const shuffle=(a,R)=>{for(let i=a.length-1;i>0;i--){const j=(R()*(i+1))|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+const ALL=[...Array(N).keys()];
+const SAMPLES={
+  sample:{name:'Sample tumor',note:'Example slide made up for this demo',sel:at(27,9),make(){
+    const R=rng(7);grid.fill(HL);
+    put(ALL,BU,.05,R);
+    put(disk(8,12,0,7),TU);
+    put(disk(27,6,0,3),TU);put(disk(27,6,4,5),BU);put(disk(27,6,6,7),DF,.3,R);
+    put(disk(27,19,0,4),TU);put(disk(27,19,0,4),DF,.22,R);
+    put(disk(17,21,2,3),DF,.6,R);put(disk(17,21,0,1),OG);put(disk(17,21,2,2),OG,.35,R);
+    road([[20,0],[19,8],[21,15],[20,25]],VS);
+    road([[35,15],[27,19],[22,25]],VS);
+    road([[0,3],[1,12],[0,22]],VS);
+  }},
+  twins:{name:'Same cells, two arrangements',note:'Both tumors hold exactly the same cells',sel:at(9,13),make(){
+    // left: walled tumor with a road through it; right: the very same cells, reshuffled into an open tumor
+    const R=rng(3);grid.fill(HL);
+    put(disk(9,13,0,4),TU);put(disk(9,13,5,5),BU);
+    disk(9,13,6,6).forEach((i,n)=>{if(n%2===0)grid[i]=DF});
+    road([[9,0],[9,25]],VS);road([[26,0],[26,25]],VS);
+    const free=L=>L.filter(i=>grid[i]!==VS);
+    const bag=[0,0,0,0,0,0];for(const i of free(disk(9,13,0,6)))bag[grid[i]]++;
+    const inner=free(disk(26,13,0,4)),outer=free(disk(26,13,5,6));
+    const dIn=Math.min(14,bag[DF]),tIn=inner.length-dIn;
+    const mk=spec=>shuffle(spec.flatMap(([c,n])=>Array(n).fill(c)),R);
+    const a=mk([[TU,tIn],[DF,dIn]]),b=mk([[TU,bag[TU]-tIn],[DF,bag[DF]-dIn],[BU,bag[BU]],[HL,bag[HL]]]);
+    inner.forEach((i,n)=>grid[i]=a[n]);outer.forEach((i,n)=>grid[i]=b[n]);
+  }},
+  blank:{name:'Blank slide',note:'One supply road to start with',sel:-1,make(){grid.fill(HL);road([[18,0],[17,25]],VS)}}
+};
+
+// challenges
+const CHALS=[
+  {t:'Wall it in',d:'Blank slide: paint a tumor, then wall it in until the computer finds a Fortress.',slide:'blank',tool:'tumor',swap:false,ok:()=>found.some(f=>f.n===0)},
+  {t:'Open the gates',d:'Sample tumor: change the model\'s answer to "Looks under control". Any tools allowed.',slide:'sample',tool:'defender',swap:false,ok:()=>score<=-10},
+  {t:'Same cells, new answer',d:'Two arrangements slide: make the model say "Looks risky" using only swaps.',slide:'twins',tool:'swap',swap:true,ok:()=>score>=10},
+  {t:'Swap race',d:'Two arrangements slide: now make it say "Looks under control", again using only swaps. Fewest swaps wins!',slide:'twins',tool:'swap',swap:true,ok:()=>score<=-10}
+];
+
+// elements
+const $=id=>document.getElementById(id);
+const cv=$('slide'),ctx=cv.getContext('2d');
+const brushesEl=$('brushes'),undoBtn=$('undo'),stepsEl=$('steps');
+
+// geometry
+let S=10,OX=0,OY=0,W=0,HT=0;
+const cx=i=>OX+S*R3*((i%COLS)+0.5*(((i/COLS)|0)&1));
+const cy=i=>OY+S*1.5*((i/COLS)|0);
+const corner=(i,j)=>{const a=-Math.PI/6+j*Math.PI/3;return [cx(i)+S*Math.cos(a),cy(i)+S*Math.sin(a)]};
+const hexPath=(i,sc)=>{const x=cx(i),y=cy(i),s=S*sc;for(let j=0;j<6;j++){const a=-Math.PI/6+j*Math.PI/3,px=x+s*Math.cos(a),py=y+s*Math.sin(a);j?ctx.lineTo(px,py):ctx.moveTo(px,py)}ctx.closePath()};
+function layout(){
+  const w=cv.clientWidth;if(!w)return;const pad=4;
+  S=(w-2*pad)/(R3*(COLS+0.5));OX=pad+S*R3/2;OY=pad+S;W=w;HT=Math.ceil(S*1.5*(ROWS-1)+2*S+2*pad);
+  const dpr=window.devicePixelRatio||1;cv.width=Math.round(W*dpr);cv.height=Math.round(HT*dpr);cv.style.height=HT+'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);draw();
+}
+const pick=(px,py)=>{const x=px-OX,y=py-OY;return roundAx((R3/3*x-y/3)/S,(2/3*y)/S)};
+
+// drawing; while votes show, cells turn gray so red and blue only ever mean votes
+const GRAY={healthy:{c:'#2b2f37'},tumor:{c:'#c3c7cf',n:'#7b808a'},starved:{c:'#8f939c',n:'#5c6069'},dead:{c:'#4c4f56',n:'#6a6e76'},builder:{c:'#9a9ea6',n:'#5f636b'},defender:{c:'#eceef2',n:'#8a8f98'},organizer:{c:'#eceef2',n:'#5f636b'},vessel:{c:'#b3b7bf',n:'#2a2c31'}};
+function cell(i,kd,gray){
+  const x=cx(i),y=cy(i),K=(gray?GRAY:KIND)[kd];
+  if(kd==='healthy'){ctx.fillStyle=K.c;ctx.beginPath();ctx.arc(x,y,S*.26,0,7);ctx.fill();return}
+  if(kd==='builder'){ctx.save();ctx.translate(x,y);ctx.rotate((i*2.399)%Math.PI);ctx.fillStyle=K.c;ctx.beginPath();ctx.ellipse(0,0,S*.74,S*.3,0,0,7);ctx.fill();ctx.fillStyle=K.n;ctx.beginPath();ctx.ellipse(0,0,S*.3,S*.14,0,0,7);ctx.fill();ctx.restore();return}
+  if(kd==='vessel'){ctx.fillStyle=K.c;ctx.beginPath();ctx.arc(x,y,S*.72,0,7);ctx.fill();ctx.fillStyle=K.n;ctx.beginPath();ctx.arc(x,y,S*.34,0,7);ctx.fill();return}
+  const r=kd==='defender'?.6:kd==='organizer'?.68:kd==='dead'?.66:.84;
+  ctx.fillStyle=K.c;ctx.beginPath();ctx.arc(x,y,S*r,0,7);ctx.fill();
+  if(kd==='dead'){ctx.strokeStyle=K.n;ctx.lineWidth=1.2;ctx.stroke();return}
+  const big=kd==='defender'||kd==='organizer',nr=big?r*.62:.32,o=big?0:S*.12;
+  ctx.fillStyle=K.n;ctx.beginPath();ctx.arc(x+o,y-o,S*nr,0,7);ctx.fill();
+}
+function links(code,color,width){
+  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineCap='round';ctx.beginPath();
+  for(let i=0;i<N;i++)if(grid[i]===code)for(let d=0;d<3;d++){const j=NB[i*6+d];if(j>=0&&grid[j]===code){ctx.moveTo(cx(i),cy(i));ctx.lineTo(cx(j),cy(j))}}
+  ctx.stroke();
+}
+function outline(cells,color,width,dash){
+  const m=new Uint8Array(N);for(const i of cells)m[i]=1;
+  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineCap='round';ctx.setLineDash(dash);ctx.beginPath();
+  for(const i of cells)for(let d=0;d<6;d++){const j=NB[i*6+d];if(j<0||!m[j]){const [x1,y1]=corner(i,d),[x2,y2]=corner(i,(d+1)%6);ctx.moveTo(x1,y1);ctx.lineTo(x2,y2)}}
+  ctx.stroke();ctx.setLineDash([]);
+}
+const pill=(x,y,w,h)=>{const r=h/2;ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()};
+function nicheLabels(){
+  const fs=Math.round(Math.max(11,Math.min(15,S*1.25))),ph=fs+10,placed=[];
+  ctx.font=`600 ${fs}px Inter,system-ui,sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';
+  for(const f of found){
+    const nd=NICHES[f.n];let x=0,y=0;
+    if(f.pos==='top'){let top=1e9;for(const i of f.cells){x+=cx(i);top=Math.min(top,cy(i))}x/=f.cells.length;y=top-S*1.1}
+    else if(f.anchor>=0){x=cx(f.anchor);y=cy(f.anchor)}
+    else{for(const i of f.cells){x+=cx(i);y+=cy(i)}x/=f.cells.length;y/=f.cells.length}
+    const w=ctx.measureText(nd.name).width+20;
+    x=Math.min(Math.max(x,w/2+3),W-w/2-3);y=Math.min(Math.max(y,ph/2+3),HT-ph/2-3);
+    for(let t=0;t<8;t++){const o=placed.find(p=>Math.abs(p.x-x)<(p.w+w)/2+3&&Math.abs(p.y-y)<ph+3);if(!o)break;y=o.y+ph+4;if(y>HT-ph/2-3)y=o.y-ph-4}
+    placed.push({x,y,w});
+    ctx.fillStyle='rgba(8,10,15,.9)';ctx.strokeStyle=nd.c;ctx.lineWidth=2;pill(x-w/2,y-ph/2,w,ph);ctx.fill();ctx.stroke();
+    ctx.fillStyle='#fff';ctx.fillText(nd.name,x,y+1);
+  }
+}
+function votes(){
+  let mx=0;for(let i=0;i<N;i++)mx=Math.max(mx,Math.abs(contrib[i]));if(!mx)return;
+  for(let i=0;i<N;i++){const a=Math.abs(contrib[i])/mx;if(a<.05)continue;ctx.beginPath();hexPath(i,1.01);ctx.fillStyle=contrib[i]>0?`rgba(255,70,70,${(.78*a**.8).toFixed(3)})`:`rgba(70,135,255,${(.78*a**.8).toFixed(3)})`;ctx.fill()}
+}
+function draw(){
+  if(!W)return;
+  ctx.fillStyle='#06070a';ctx.fillRect(0,0,W,HT);
+  if(showOxy)for(let i=0;i<N;i++){const d=oxy[i];if(d>DEAD)continue;ctx.beginPath();hexPath(i,1.02);ctx.fillStyle=`rgba(90,190,255,${(0.34*(1-d/(DEAD+1))).toFixed(3)})`;ctx.fill()}
+  links(VS,modelOn?'#6f737b':'#b8262c',S*1.15);
+  links(BU,modelOn?'rgba(160,165,175,.55)':'rgba(240,176,60,.7)',Math.max(1.5,S*.28));
+  for(let i=0;i<N;i++)cell(i,kind(i),modelOn);
+  if(modelOn)votes();
+  if(showNiches)for(const f of found)if(f.n!==5)outline(f.cells,NICHES[f.n].c,2,[6,4]);
+  if(modelOn&&hiGroup>=0){const L=[];for(let i=0;i<N;i++)if(recG[i]===hiGroup&&Math.abs(contrib[i])>1e-4)L.push(i);if(L.length)outline(L,'#fff',3,[])}
+  if(sel>=0&&nb){
+    if(tool==='inspect'){const m=nb.mask;ctx.fillStyle='rgba(4,5,8,.55)';ctx.beginPath();for(let i=0;i<N;i++)if(!m[i])hexPath(i,1.03);ctx.fill()}
+    outline(nb.list,'#fff',2,[]);
+    ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(cx(sel),cy(sel),S*.98,0,7);ctx.stroke();
+  }
+  for(const s of [swapSel,downCell])if(tool==='swap'&&s>=0){ctx.strokeStyle='#ffe066';ctx.lineWidth=3;ctx.beginPath();ctx.arc(cx(s),cy(s),S*1.05,0,7);ctx.stroke()}
+  if(showNiches)nicheLabels();
+}
+
+// panel
+function readout(){
+  const head=$('nhead'),bars=$('bars');
+  const why=$('why');
+  if(sel<0||!nb){head.textContent='Choose the magnifier and tap any cell to see what the model sees there.';bars.innerHTML='';why.innerHTML='';return}
+  const cnt={};for(const i of nb.list){const kd=kind(i);cnt[kd]=(cnt[kd]||0)+1}
+  const tot=nb.list.length,ni=nicheAt[sel];
+  head.innerHTML=`Centered on <b>${KIND[kind(sel)].one}</b>: ${tot} spots within ${k} step${k>1?'s':''}.`+(ni>=0?` Niche: <b>${NICHES[ni].name}</b>.`:'');
+  if(!modelOn)why.innerHTML='<div class="why"><p class="fine">Press "Ask the model" under the slide to see how this neighborhood votes, and why.</p></div>';
+  else{
+    const p=voteParts(sel),c=p.c,raw=p.parts.reduce((a,b)=>a+b,0),v=vote[sel];
+    const det=[`${c[2]+c[3]} of ${p.n} spots`,`${p.bt} builder${p.bt===1?'':'s'} touching tumor cells`,`${c[1]+c[2]+c[3]} tumor cells, 0 defenders`,`${p.dt} defender${p.dt===1?'':'s'} touching tumor cells`,`${c[6]} organizers, ${c[5]} defenders`,`${c[7]} road spots, little tumor`];
+    const rows=p.parts.map((x,q)=>({x,q})).filter(r=>Math.abs(r.x)>=.005);
+    const col=x=>x>0?'var(--risk)':'var(--safe)';
+    why.innerHTML=`<div class="why"><h3>Why this neighborhood votes that way</h3>`+
+      (rows.length?rows.map(r=>`<div class="wr"><span>${RULES[r.q]}<small>${det[r.q]}</small></span><div class="rbar"><div style="${r.x>0?'left':'right'}:50%;width:${(50*Math.min(1,Math.abs(r.x))).toFixed(1)}%;background:${col(r.x)}"></div></div><b>${pts(Math.round(100*r.x))}</b></div>`).join(''):'<p class="fine">Nothing here that the model cares about.</p>')+
+      `<div class="wsum"><span>Vote</span><span style="color:${v>.05?'#ff8a8a':v<-.05?'#8ab6ff':'#eef1f7'}">${pts(Math.round(100*v))} ${v>.05?'toward risky':v<-.05?'toward under control':'(neutral)'}</span></div>`+
+      (Math.abs(raw)>1?`<p class="fine">The rules add up to ${pts(Math.round(100*raw))}, but a single vote is capped at 100.</p>`:'')+
+      `<p class="fine">Loudness: ${Math.round(100*loud[sel]/1.1)}%. Neighborhoods full of cells vote louder than mostly empty tissue.</p></div>`;
+  }
+  bars.innerHTML=ORDER.filter(kd=>cnt[kd]).sort((a,b)=>cnt[b]-cnt[a]).map(kd=>`<div class="bar"><i class="dot" style="background:${KIND[kd].c}"></i><span>${KIND[kd].label}</span><div class="track"><div style="width:${(100*cnt[kd]/tot).toFixed(1)}%;background:${KIND[kd].c}"></div></div><b>${cnt[kd]}</b></div>`).join('');
+}
+function counts(){
+  const cnt={};for(let i=0;i<N;i++){const kd=kind(i);cnt[kd]=(cnt[kd]||0)+1}
+  $('counts').innerHTML=ORDER.filter(kd=>cnt[kd]&&kd!=='healthy').map(kd=>`<span class="chip"><i class="dot" style="background:${KIND[kd].c}"></i>${KIND[kd].label} <b>${cnt[kd]}</b></span>`).join('')||'<span class="fine">Nothing painted yet.</span>';
+}
+function nichePanel(){
+  const c=NICHES.map(()=>0);for(const f of found)c[f.n]++;
+  $('nlist').innerHTML=NICHES.map((n,i)=>`<div class="niche${c[i]?'':' off'}"><i style="border-color:${n.c}"></i><div><b>${n.name}</b>${c[i]?`<span>${c[i]>1?c[i]+' found':'found'}</span>`:''}<em>${n.d}</em></div></div>`).join('');
+}
+const pts=p=>(p>0?'+':'')+p;
+function modelPanel(){
+  $('gauge').hidden=!modelOn;$('askhint').hidden=modelOn;$('vleg').hidden=!modelOn;cv.parentElement.classList.toggle('votes',modelOn);
+  const ask=$('ask');ask.setAttribute('aria-pressed',modelOn);ask.textContent=modelOn?'Hide votes':'Ask the model';
+  if(!modelOn){$('receipt').innerHTML='<p class="fine">Press "Ask the model" under the slide to print the receipt.</p>';return}
+  const v=verdict(score);
+  $('needle').style.left=(50+Math.max(-1,Math.min(1,score/40))*48)+'%';  // the gray middle band is "hard to tell" (-10 to +10)
+  const vt=$('vtext');vt.textContent=`${v} (${pts(score)})`;vt.style.color=score>=10?'#ff8a8a':score<=-10?'#8ab6ff':'#eef1f7';
+  const L=groups.filter(g=>g.p!==0).sort((a,b)=>Math.abs(b.p)-Math.abs(a.p));
+  const mx=Math.max(1,...L.map(g=>Math.abs(g.p)));
+  $('receipt').innerHTML=(L.length?L.map(g=>`<button class="rline" data-g="${g.i}" aria-pressed="${hiGroup===g.i}"><i class="dot" style="background:${GCOL[g.i]}"></i><span>${GNAME[g.i]}</span><div class="rbar"><div style="${g.p>0?'left':'right'}:50%;width:${(50*Math.abs(g.p)/mx).toFixed(1)}%;background:${g.p>0?'var(--risk)':'var(--safe)'}"></div></div><b>${pts(g.p)}</b></button>`).join(''):'<p class="fine">No votes yet: paint something.</p>')+
+    `<div class="rtotal"><span>Total</span><span>${pts(score)} = ${v}</span></div>`;
+}
+function chalPanel(){
+  $('chals').innerHTML=CHALS.map((c,i)=>{
+    const on=chal===i;let extra='';
+    if(on)extra=(chalDone?`<p class="ok">Done${c.swap?` in ${doneSwaps} swap${doneSwaps===1?'':'s'}`:''}!</p>`:c.swap?`<p>Swaps so far: <b>${swaps}</b></p>`:'')+`<button class="btn" data-stop="1">Stop challenge</button>`;
+    else extra=`<button class="btn" data-ch="${i}">Start</button>`;
+    return `<div class="ch${on?' on':''}"><b>${c.t}</b><p>${c.d}</p>${extra}</div>`;
+  }).join('');
+}
+let raf=0;
+const queue=()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;draw();readout();counts();nichePanel();modelPanel();chalPanel()})};
+function changed(){
+  computeOxy();computeNiches();computeVotes();if(sel>=0)nb=ball(sel,k);
+  if(chal!==null&&!chalDone&&CHALS[chal].ok()){chalDone=true;doneSwaps=swaps}
+  queue();
+}
+function select(i){sel=i;nb=i>=0?ball(i,k):null;queue()}
+
+const locked=()=>chal!==null&&CHALS[chal].swap;
+function setTool(t){
+  if(locked()&&t!=='swap'&&t!=='inspect')return;
+  tool=t;swapSel=-1;downCell=-1;
+  document.querySelectorAll('.tool').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tool===t));
+  cv.style.cursor=t==='inspect'?'zoom-in':t==='swap'?'pointer':'crosshair';queue();
+}
+function setModel(on){modelOn=on;if(!on)hiGroup=-1;queue()}
+function paint(centers){
+  const code=TOOLS.find(t=>t.id===tool).code;let ch=false;
+  for(const c of centers)for(const j of ball(c,brush).list)if(grid[j]!==code){grid[j]=code;ch=true}
+  if(ch)changed();
+}
+function doSwap(a,b){if(grid[a]===grid[b])return;pushUndo();[grid[a],grid[b]]=[grid[b],grid[a]];swaps++;changed()}
+function pushUndo(){undo.push(grid.slice());if(undo.length>60)undo.shift();undoBtn.disabled=false}
+function doUndo(){if(!undo.length)return;grid=undo.pop();undoBtn.disabled=!undo.length;changed()}
+function load(name,keep){
+  if(!keep)pushUndo();cur=name;SAMPLES[name].make();$('sample').value=name;
+  $('note').textContent=SAMPLES[name].note;sel=SAMPLES[name].sel;nb=sel>=0?ball(sel,k):null;swapSel=-1;changed();
+}
+function lockBrushes(on){document.querySelectorAll('#brushes .tool').forEach(b=>{if(b.dataset.tool!=='swap')b.disabled=on})}
+function startChal(i){
+  const c=CHALS[i];chal=null;load(c.slide);chal=i;chalDone=false;swaps=0;
+  lockBrushes(c.swap);setModel(true);setTool(c.tool);
+}
+function stopChal(){chal=null;lockBrushes(false);queue()}
+
+// build controls
+brushesEl.innerHTML=TOOLS.map(t=>`<button class="tool" data-tool="${t.id}" aria-pressed="false">${sw(t.id)}<span><b>${t.b}</b><em>${t.e}</em></span></button>`).join('')+
+  `<button class="tool wide" data-tool="swap" aria-pressed="false">${sw('swap')}<span><b>Swap</b><em>Tap two cells (or drag one onto another) to trade places. Keeps exactly the same cells.</em></span></button>`;
+$('inspectSlot').innerHTML=`<button class="tool" data-tool="inspect" aria-pressed="false">${sw('inspect')}<span><b>Magnifier</b><em>Tap a cell to see what the model sees there, and why it votes the way it does</em></span></button>`;
+document.querySelectorAll('.tool').forEach(b=>b.addEventListener('click',()=>setTool(b.dataset.tool)));
+document.querySelectorAll('#size button').forEach(b=>b.addEventListener('click',()=>{brush=+b.dataset.s;document.querySelectorAll('#size button').forEach(x=>x.setAttribute('aria-pressed',x===b))}));
+$('sample').innerHTML=Object.entries(SAMPLES).map(([id,s])=>`<option value="${id}">${s.name}</option>`).join('');
+$('sample').addEventListener('change',e=>{if(chal!==null)stopChal();load(e.target.value)});
+$('reset').addEventListener('click',()=>{if(chal!==null){startChal(chal)}else load(cur)});
+undoBtn.addEventListener('click',doUndo);
+stepsEl.addEventListener('input',()=>{k=+stepsEl.value;$('kval').textContent=k;changed()});
+$('oxy').addEventListener('change',e=>{showOxy=e.target.checked;queue()});
+$('shown').addEventListener('change',e=>{showNiches=e.target.checked;queue()});
+$('ask').addEventListener('click',()=>setModel(!modelOn));
+$('receipt').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;const g=+b.dataset.g;hiGroup=hiGroup===g?-1:g;queue()});
+$('chals').addEventListener('click',e=>{const s=e.target.closest('[data-ch]');if(s){startChal(+s.dataset.ch);return}if(e.target.closest('[data-stop]'))stopChal()});
+
+// pointer input (mouse, pen and touch)
+let down=false,last=-1;
+const hit=e=>{const b=cv.getBoundingClientRect();return pick(e.clientX-b.left,e.clientY-b.top)};
+cv.addEventListener('pointerdown',e=>{
+  const i=hit(e);if(i<0)return;down=true;last=i;try{cv.setPointerCapture(e.pointerId)}catch(_){}
+  if(tool==='inspect')select(i);else if(tool==='swap'){downCell=i;queue()}else{pushUndo();paint([i])}
+  e.preventDefault();
+});
+cv.addEventListener('pointermove',e=>{
+  if(!down||tool==='swap')return;const i=hit(e);if(i<0||i===last)return;
+  if(tool==='inspect')select(i);else paint(line(last,i));
+  last=i;
+});
+cv.addEventListener('pointerup',e=>{
+  if(down&&tool==='swap'&&downCell>=0){
+    const j=hit(e);
+    if(j>=0&&j!==downCell){doSwap(downCell,j);swapSel=-1}
+    else if(j===downCell){if(swapSel<0)swapSel=j;else if(swapSel===j)swapSel=-1;else{doSwap(swapSel,j);swapSel=-1}}
+  }
+  down=false;last=-1;downCell=-1;queue();
+});
+cv.addEventListener('pointercancel',()=>{down=false;last=-1;downCell=-1;queue()});
+
+addEventListener('keydown',e=>{
+  if(e.target.matches('input,select,textarea'))return;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();doUndo();return}
+  const m={'1':'tumor','2':'builder','3':'defender','4':'organizer','5':'vessel','0':'erase','e':'erase','i':'inspect','m':'inspect','s':'swap'}[e.key.toLowerCase()];
+  if(m)setTool(m);
+});
+
+const ro=new ResizeObserver(layout);ro.observe(cv);
+
+window.claude?.hot?.snapshot?.(()=>({cells:Array.from(grid),tool,k,brush,sel,cur,showOxy,showNiches,modelOn}));
+const start=(d={})=>{
+  if(d&&d.cells&&d.cells.length===N){
+    grid=Uint8Array.from(d.cells);tool=d.tool||tool;k=d.k||k;brush=d.brush??brush;cur=d.cur||cur;showOxy=!!d.showOxy;showNiches=d.showNiches??true;modelOn=!!d.modelOn;
+    $('sample').value=cur;$('note').textContent=SAMPLES[cur]?SAMPLES[cur].note:'';sel=d.sel??-1;nb=sel>=0?ball(sel,k):null;
+    stepsEl.value=k;$('kval').textContent=k;$('oxy').checked=showOxy;$('shown').checked=showNiches;
+    document.querySelectorAll('#size button').forEach(x=>x.setAttribute('aria-pressed',+x.dataset.s===brush));
+    changed();
+  }else load('sample',true);
+  setTool(tool);layout();
+};
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+}
+</script>
+</body>
+</html>
